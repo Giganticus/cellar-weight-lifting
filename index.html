@@ -41,10 +41,16 @@ let have=[25,20,15,10,5,2.5,1.25],sets=[],cur=0,done=new Set(),end=0;
 try{const s=JSON.parse(localStorage.getItem('barloader'));if(s){$('lift').value=s.l;$('work').value=s.w;$('bar').value=s.b;have=s.h}}catch(e){}
 $('plates').innerHTML=Object.keys(P).sort((a,b)=>b-a).map(p=>`<label><input type="checkbox" value="${p}" ${have.includes(+p)?'checked':''}> ${p}</label>`).join('');
 const up=x=>Math.ceil(x/5-1e-9)*5;
+function warmups(w,start){
+ if(start>=w)return[];
+ const out=[[start,5],[start,5]];let prev=start;
+ [5,3,2].forEach((reps,i)=>{const kg=up(start+(w-start)*(i+1)/4);if(kg>prev&&kg<w){out.push([kg,reps]);prev=kg}});
+ return out;
+}
 function build(){
  const w=+$('work').value||0,b=+$('bar').value||0,dl=$('lift').value==='Deadlift';
- let warm=dl?[[.4,5],[.6,3],[.85,2]].map(([f,r])=>[Math.max(up(w*f),b+40),r]):[[b,5],[b,5],...[[.4,5],[.6,3],[.8,2]].map(([f,r])=>[up(w*f),r])];
- warm=warm.filter((s,i)=>s[0]<w&&(s[0]>b||(!dl&&i<2))&&(i<2&&!dl||!warm[i-1]||warm[i-1][0]!==s[0]));
+ const start=dl?b+20:b;
+ let warm=warmups(w,start);
  sets=warm.map(s=>[...s,'warm-up']);
  for(let i=0;i<(dl?1:3);i++)sets.push([w,5,'work']);
  cur=0;done.clear();draw();
@@ -64,27 +70,46 @@ function draw(){
 const go=i=>{cur=Math.max(0,Math.min(sets.length-1,i));draw()};
 $('sets').onclick=e=>{const b=e.target.closest('button');if(b)go(+b.dataset.i)};
 $('prev').onclick=()=>go(cur-1);$('next').onclick=()=>go(cur+1);
-$('done').onclick=()=>{log();done.add(cur);end=Date.now()+90000;tick();go(cur+1)};
+$('done').onclick=()=>{log();done.add(cur);end=Date.now()+90000;tick();
+ const n=cur===sets.length-1&&nextLift();
+ if(n&&n!==$('lift').value){$('lift').value=n;touched=false;suggest();build()}else go(cur+1)};
 function tick(){const s=Math.ceil((end-Date.now())/1000);$('rest').textContent=!end?'':s>0?`Rest: ${s} s`:'Rest over'}
 setInterval(tick,500);
-['work','bar'].forEach(i=>$(i).onchange=()=>{touched=true;build()});
+$('work').onchange=()=>{touched=true;keep($('lift').value,+$('work').value);build()};
+$('bar').onchange=()=>{touched=true;build()};
 $('lift').onchange=()=>{touched=false;suggest();build()};
 $('plates').onchange=()=>{have=[...document.querySelectorAll('#plates input:checked')].map(i=>+i.value);build()};
 build();
 
 let db,path,rows=null,touched=false,queue=Promise.resolve();
 const say=t=>$('status').textContent=t;
+const W='barloader-weights';
+const weights=()=>{try{return JSON.parse(localStorage.getItem(W))||{}}catch(e){return{}}};
+const keep=(l,w)=>{const m=weights();if(w===null)delete m[l];else m[l]=w;try{localStorage.setItem(W,JSON.stringify(m))}catch(e){}};
 function suggest(){
- const last=(rows||[]).find(r=>r.lift===$('lift').value);if(!last)return say(rows?'No history for this lift yet':$('status').textContent);
- const r=Object.values(last.reps),ok=r.length>=(last.lift==='Deadlift'?1:3)&&r.every(n=>n>=5),today=last.date===new Date().toLocaleDateString('sv');
- $('work').value=ok&&!today?last.kg+2.5:last.kg;
- say(`Last: ${last.kg} kg on ${last.date}`+(ok&&!today?', so 2.5 kg added':''));
+ const l=$('lift').value,own=weights()[l],last=(rows||[]).find(r=>r.lift===l);
+ if(!last){$('work').value=own??(l==='Deadlift'?60:20);return say('No history for this lift yet')}
+ const r=Object.values(last.reps),ok=r.length>=(l==='Deadlift'?1:3)&&r.every(n=>n>=5),up=ok&&last.date!==new Date().toLocaleDateString('sv');
+ $('work').value=own??(up?last.kg+2.5:last.kg);
+ say(`Last: ${last.kg} kg on ${last.date}`+(own==null&&up?', so 2.5 kg added':''));
+}
+function nextLift(){
+ const d=new Date().toLocaleDateString('sv'),all=rows||[];
+ const full=r=>r&&Object.keys(r.reps).length>=(r.lift==='Deadlift'?1:3);
+ const today=l=>all.find(r=>r.date===d&&r.lift===l);
+ if(!full(today('Squat')))return'Squat';
+ const upper=r=>r.lift==='Press'||r.lift==='Bench press';
+ let u=all.find(r=>r.date===d&&upper(r));
+ if(!u){const last=all.find(upper);return last&&last.lift==='Press'?'Bench press':'Press'}
+ if(!full(u))return u.lift;
+ return full(today('Deadlift'))?null:'Deadlift';
 }
 function log(){
  const s=sets[cur];if(s[2]!=='work')return;
  if(!rows)return say('Not saved: history is not connected');
  const date=new Date().toLocaleDateString('sv'),lift=$('lift').value,id=date+'_'+lift.replace(' ','-');
  const n=cur-sets.findIndex(x=>x[2]==='work'),old=rows.find(r=>r.id===id);
+ keep(lift,null);
  const row={date,lift,kg:s[0],reps:{...(old&&old.kg===s[0]?old.reps:{}),[n]:+$('reps').value}};
  rows=[{id,...row},...rows.filter(r=>r.id!==id)];show();
  say('Saving…');
@@ -106,7 +131,7 @@ const write=m=>{localStorage.setItem(KEY,JSON.stringify(m));emit()};
 path='log';
 db={doc:p=>({set:async r=>{const m=read();m[p.slice(4)]=r;write(m)},delete:async()=>{const m=read();delete m[p.slice(4)];write(m)}})};
 emit=()=>{rows=Object.entries(read()).map(([id,r])=>({id,...r})).sort((a,b)=>b.date.localeCompare(a.date));show()};
-try{emit();say('History is stored on this phone');suggest();build()}catch(e){rows=null;say('Could not read history')}
+try{emit();say('History is stored on this phone');$('lift').value=nextLift()||'Squat';suggest();build()}catch(e){rows=null;say('Could not read history')}
 $('export').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(read())],{type:'application/json'}));a.download='bar-loader-backup.json';a.click()};
 $('import').onchange=async e=>{try{write({...read(),...JSON.parse(await e.target.files[0].text())});say('Backup restored')}catch(x){say('That file is not a backup')}};
 navigator.storage?.persist?.();
