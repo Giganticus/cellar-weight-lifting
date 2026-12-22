@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<title>Bar Loader</title>
+<meta name="claude:search" content="A barbell warm-up and plate calculator in kilograms. Enter a work weight, step through warm-up and work sets, and see which plates go on each side of the bar.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light;--bg:#e9ecea;--fg:#17201d;--mute:#66706c;--card:#fff;--hot:#0b6b57;--steel:#8d9693}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#101815;--fg:#e6ece9;--mute:#93a09a;--card:#1b2622;--hot:#4fc7a8}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#101815;--fg:#e6ece9;--mute:#93a09a;--card:#1b2622;--hot:#4fc7a8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+main{max-width:460px;margin:auto;padding:16px}
+input,select,button{font:inherit;color:inherit;background:var(--card);border:1px solid var(--steel);border-radius:8px;padding:10px;min-width:0}
+.row{display:flex;gap:8px;margin-bottom:12px}.row>*{flex:1}
+label{font-size:13px;color:var(--mute)}label>*{display:block;width:100%;color:var(--fg);font-size:16px}
+#big{text-align:center;font-size:56px;font-weight:800;margin:8px 0 0}#big small{font-size:18px;color:var(--mute)}
+#side{text-align:center;color:var(--mute);min-height:2.6em}
+svg{width:100%;background:var(--card);border-radius:12px}
+ol{list-style:none;padding:0}li button{width:100%;margin-bottom:6px;display:flex;justify-content:space-between;font-size:20px}
+li button.cur{border:3px solid var(--hot);font-weight:700}li button.done{opacity:.45}
+.go{background:var(--hot);color:var(--card);border-color:var(--hot);font-weight:700}
+#plates label{display:inline-block;margin-right:12px;color:var(--fg)}#plates input{display:inline;width:auto}
+</style></head><body><main>
+<div class="row"><label>Lift<select id="lift"><option>Squat</option><option>Press</option><option>Bench press</option><option>Deadlift</option></select></label>
+<label>Work kg<input id="work" type="number" step="2.5" value="112.5"></label>
+<label>Bar kg<input id="bar" type="number" step="2.5" value="20"></label></div>
+<div id="big"></div><div id="side"></div>
+<svg id="pic" viewBox="0 0 360 150" role="img" aria-label="One side of the loaded bar"></svg>
+<div class="row" style="margin-top:12px"><button id="prev">Previous</button><button id="done" class="go">Set done</button><button id="next">Next</button></div>
+<label>Reps done<input id="reps" type="number" min="0" max="20" value="5"></label>
+<div id="status" role="status" style="min-height:1.4em">Connecting to your history…</div>
+<div id="rest" style="text-align:center;min-height:1.4em" aria-live="polite"></div>
+<ol id="sets"></ol>
+<details><summary>Plates you have</summary><p id="plates"></p></details>
+<h2>History</h2><ul id="hist" style="list-style:none;padding:0"></ul>
+<p><button id="export">Save a backup</button></p><label>Restore a backup<input id="import" type="file" accept=".json"></label>
+</main><script>
+const $=id=>document.getElementById(id);
+const P={25:['#c8373d',120],20:['#2f62b5',120],15:['#e0b12b',104],10:['#3b8a4a',90],5:['#d9d9d6',70],2.5:['#333a38',56],1.25:['#a9b0ad',44]};
+let have=[25,20,15,10,5,2.5,1.25],sets=[],cur=0,done=new Set(),end=0;
+try{const s=JSON.parse(localStorage.getItem('barloader'));if(s){$('lift').value=s.l;$('work').value=s.w;$('bar').value=s.b;have=s.h}}catch(e){}
+$('plates').innerHTML=Object.keys(P).sort((a,b)=>b-a).map(p=>`<label><input type="checkbox" value="${p}" ${have.includes(+p)?'checked':''}> ${p}</label>`).join('');
+const up=x=>Math.ceil(x/5-1e-9)*5;
+function build(){
+ const w=+$('work').value||0,b=+$('bar').value||0,dl=$('lift').value==='Deadlift';
+ let warm=dl?[[.4,5],[.6,3],[.85,2]].map(([f,r])=>[Math.max(up(w*f),b+40),r]):[[b,5],[b,5],...[[.4,5],[.6,3],[.8,2]].map(([f,r])=>[up(w*f),r])];
+ warm=warm.filter((s,i)=>s[0]<w&&(s[0]>b||(!dl&&i<2))&&(i<2&&!dl||!warm[i-1]||warm[i-1][0]!==s[0]));
+ sets=warm.map(s=>[...s,'warm-up']);
+ for(let i=0;i<(dl?1:3);i++)sets.push([w,5,'work']);
+ cur=0;done.clear();draw();
+ try{localStorage.setItem('barloader',JSON.stringify({l:$('lift').value,w,b,h:have}))}catch(e){}
+}
+function load(total){let left=Math.round((total-$('bar').value)*50),out=[];
+ for(const p of [...have].sort((a,b)=>b-a))while(left>=p*100){out.push(p);left-=p*100}
+ return{out,miss:left/50}}
+function draw(){
+ const [kg,reps]=sets[cur],{out,miss}=load(kg);
+ $('big').innerHTML=`${kg}<small> kg × ${reps}</small>`;
+ $('side').textContent=miss<0?'Lighter than the bar':(out.length?'Each side: '+out.join(' + '):'Empty bar')+(miss>0?`. ${miss} kg short with these plates`:'');
+ const wd=Math.min(30,240/(out.length||1));
+ $('pic').innerHTML=`<rect x="0" y="69" width="60" height="12" fill="#8d9693"/><rect x="60" y="55" width="10" height="40" fill="#8d9693"/><rect x="70" y="66" width="280" height="18" fill="#8d9693"/>`+out.map((p,i)=>{const [c,h]=P[p],x=72+i*wd,dark=[5,15,1.25].includes(p);return`<rect x="${x}" y="${75-h/2}" width="${wd-2}" height="${h}" rx="3" fill="${c}"/><text x="${x+wd/2-1}" y="79" text-anchor="middle" font-size="${wd<22?8:11}" fill="${dark?'#17201d':'#fff'}">${p}</text>`}).join('');
+ $('sets').innerHTML=sets.map((s,i)=>`<li><button data-i="${i}" class="${i===cur?'cur':''} ${done.has(i)?'done':''}"><span>${s[0]} × ${s[1]}</span><span>${done.has(i)?'✓ ':''}${s[2]}</span></button></li>`).join('');
+}
+const go=i=>{cur=Math.max(0,Math.min(sets.length-1,i));draw()};
+$('sets').onclick=e=>{const b=e.target.closest('button');if(b)go(+b.dataset.i)};
+$('prev').onclick=()=>go(cur-1);$('next').onclick=()=>go(cur+1);
+$('done').onclick=()=>{log();done.add(cur);end=Date.now()+90000;tick();go(cur+1)};
+function tick(){const s=Math.ceil((end-Date.now())/1000);$('rest').textContent=!end?'':s>0?`Rest: ${s} s`:'Rest over'}
+setInterval(tick,500);
+['work','bar'].forEach(i=>$(i).onchange=()=>{touched=true;build()});
+$('lift').onchange=()=>{touched=false;suggest();build()};
+$('plates').onchange=()=>{have=[...document.querySelectorAll('#plates input:checked')].map(i=>+i.value);build()};
+build();
+
+let db,path,rows=null,touched=false,queue=Promise.resolve();
+const say=t=>$('status').textContent=t;
+function suggest(){
+ const last=(rows||[]).find(r=>r.lift===$('lift').value);if(!last)return say(rows?'No history for this lift yet':$('status').textContent);
+ const r=Object.values(last.reps),ok=r.length>=(last.lift==='Deadlift'?1:3)&&r.every(n=>n>=5),today=last.date===new Date().toLocaleDateString('sv');
+ $('work').value=ok&&!today?last.kg+2.5:last.kg;
+ say(`Last: ${last.kg} kg on ${last.date}`+(ok&&!today?', so 2.5 kg added':''));
+}
+function log(){
+ const s=sets[cur];if(s[2]!=='work')return;
+ if(!rows)return say('Not saved: history is not connected');
+ const date=new Date().toLocaleDateString('sv'),lift=$('lift').value,id=date+'_'+lift.replace(' ','-');
+ const n=cur-sets.findIndex(x=>x[2]==='work'),old=rows.find(r=>r.id===id);
+ const row={date,lift,kg:s[0],reps:{...(old&&old.kg===s[0]?old.reps:{}),[n]:+$('reps').value}};
+ rows=[{id,...row},...rows.filter(r=>r.id!==id)];show();
+ say('Saving…');
+ queue=queue.then(()=>db.doc(path+'/'+id).set(row)).then(()=>say('Saved'),()=>say('Save failed. Tap the set again.'));
+}
+function show(){
+ $('hist').replaceChildren(...rows.map(r=>{
+  const li=document.createElement('li'),b=document.createElement('button');
+  li.style.cssText='display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px';
+  li.textContent=`${r.date}  ${r.lift}  ${r.kg} kg: ${Object.values(r.reps).join(', ')}`;
+  b.textContent='Delete';
+  b.onclick=()=>{if(b.textContent==='Delete')return b.textContent='Confirm';db.doc(path+'/'+r.id).delete().catch(()=>say('Delete failed'))};
+  li.append(b);return li}));
+}
+const KEY='barloader-log';
+const read=()=>JSON.parse(localStorage.getItem(KEY)||'{}');
+let emit=()=>{};
+const write=m=>{localStorage.setItem(KEY,JSON.stringify(m));emit()};
+path='log';
+db={doc:p=>({set:async r=>{const m=read();m[p.slice(4)]=r;write(m)},delete:async()=>{const m=read();delete m[p.slice(4)];write(m)}})};
+emit=()=>{rows=Object.entries(read()).map(([id,r])=>({id,...r})).sort((a,b)=>b.date.localeCompare(a.date));show()};
+try{emit();say('History is stored on this phone');suggest();build()}catch(e){rows=null;say('Could not read history')}
+$('export').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(read())],{type:'application/json'}));a.download='bar-loader-backup.json';a.click()};
+$('import').onchange=async e=>{try{write({...read(),...JSON.parse(await e.target.files[0].text())});say('Backup restored')}catch(x){say('That file is not a backup')}};
+navigator.storage?.persist?.();
+navigator.serviceWorker?.register('sw.js');
+</script></body></html>
